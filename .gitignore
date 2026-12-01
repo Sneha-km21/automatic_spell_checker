@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.py[cod]
+dataset/*.csv
+dataset/english_words.txt
+models/*.keras
+models/*.json
+models/*.png
