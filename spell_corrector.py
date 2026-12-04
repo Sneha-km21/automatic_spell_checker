@@ -135,12 +135,13 @@ class SpellCorrector:
     def suggest(self, word, limit=5):
         """Rank plausible dictionary words without changing known correct words."""
         normalized = word.lower()
-        if normalized in self.lexicon or not normalized.isalpha():
+        if not normalized.isalpha():
             return []
 
         choices = []
         for length in range(max(1, len(normalized) - 2), len(normalized) + 3):
             choices.extend(self.words_by_length.get(length, ()))
+        choices = [candidate for candidate in choices if candidate != normalized]
         model_candidate = self._model_candidate(normalized)
         if model_candidate and model_candidate not in choices:
             choices.append(model_candidate)
@@ -188,8 +189,43 @@ class SpellCorrector:
 
     def correct_word(self, word):
         """Return the chosen word and ranked alternatives."""
-        if len(word) < 2 or not word.isalpha() or word.lower() in self.lexicon:
+        if len(word) < 2 or not word.isalpha():
             return word, []
+
+        if word.lower() in self.lexicon:
+            normalized = word.lower()
+            for index in range(len(normalized) - 1):
+                pair = normalized[index:index + 2]
+                if pair not in ("ei", "ie"):
+                    continue
+                replacement = "ie" if pair == "ei" else "ei"
+                candidate = normalized[:index] + replacement + normalized[index + 2:]
+                if candidate in self.lexicon:
+                    candidate_frequency = word_frequency(candidate, "en")
+                    normalized_frequency = word_frequency(normalized, "en")
+                    if candidate_frequency >= normalized_frequency * 100:
+                        return _preserve_case(word, candidate), []
+
+            suggestions = self.suggest(word)
+            if suggestions:
+                normalized_frequency = word_frequency(word.lower(), "en")
+                plausible = []
+                for suggestion in suggestions:
+                    candidate = suggestion["word"]
+                    candidate_frequency = word_frequency(candidate.lower(), "en")
+                    similarity = fuzz.ratio(word.lower(), candidate.lower())
+                    if (
+                        candidate.lower() != word.lower()
+                        and similarity >= 80
+                        and candidate_frequency >= normalized_frequency * 100
+                        and candidate_frequency > 1e-8
+                    ):
+                        plausible.append((candidate_frequency, similarity, suggestion))
+                if plausible:
+                    _, _, selected = max(plausible, key=lambda item: (item[0], item[1]))
+                    return selected["word"], suggestions
+            return word, []
+
         suggestions = self.suggest(word)
         if not suggestions:
             return word, []
